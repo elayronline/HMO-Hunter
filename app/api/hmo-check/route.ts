@@ -40,8 +40,13 @@ export async function GET(request: Request) {
       .or("listing_type.eq.purchase,licensed_hmo.eq.true,licence_status.eq.expired")
       .limit(10)
 
+    // Stored postcodes carry the space ("LS4 2PR"). Stripping it from the
+    // input and matching that alone meant a full postcode never matched, so
+    // match both the compact and the spaced form (inward code = last 3 chars).
+    const compact = query.replace(/\s+/g, "").toUpperCase()
+    const spaced = compact.length >= 5 ? `${compact.slice(0, -3)} ${compact.slice(-3)}` : compact
     builder = looksLikePostcode
-      ? builder.ilike("postcode", `${query.replace(/\s+/g, "")}%`)
+      ? builder.or(`postcode.ilike."${compact}%",postcode.ilike."${spaced}%"`)
       : builder.ilike("address", `%${query}%`)
 
     const { data: matches, error } = await builder
