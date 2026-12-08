@@ -42,8 +42,32 @@ const GUARD_PATTERNS = [
  * in it — so requiring an account would defeat the endpoint's purpose. Its POST
  * validates requestType against an allowlist and inserts through a parameterised
  * client; its GET returns static documentation and no data.
+ *
+ * `cron/keep-alive` stops the Supabase free tier pausing the project. It must
+ * reach the database even when CRON_SECRET is missing from the Vercel project —
+ * that is exactly how the guarded crons failed to keep it awake. It reads one id,
+ * writes nothing and returns only `{ ok }`; the block below holds it to that.
  */
-const INTENTIONALLY_PUBLIC = new Set(["gdpr/data-request"])
+const INTENTIONALLY_PUBLIC = new Set(["gdpr/data-request", "cron/keep-alive"])
+
+describe("the public keep-alive stays harmless", () => {
+  const src = readFileSync(join(API_DIR, "cron", "keep-alive", "route.ts"), "utf8")
+  const code = src.replace(/\/\*[\s\S]*?\*\//g, "")
+
+  it("never writes", () => {
+    expect(code).not.toMatch(/\.(insert|update|upsert|delete|rpc)\(/)
+  })
+
+  it("reads at most one row and returns none of it", () => {
+    expect(code).toMatch(/\.limit\(1\)/)
+    expect(code).not.toMatch(/\bdata\b/)
+  })
+
+  it("is scheduled in vercel.json", () => {
+    const crons = JSON.parse(readFileSync("vercel.json", "utf8")).crons as { path: string }[]
+    expect(crons.map((c) => c.path)).toContain("/api/cron/keep-alive")
+  })
+})
 
 function routeFiles(dir: string): string[] {
   const out: string[] = []
