@@ -37,7 +37,7 @@ describe("property detail page: status follows categorise(), as the list does", 
     const category = categorise(registerRecord, NOW)
     expect(category.market).toBe("off_market")
     const top = headline(registerRecord, category.market)
-    expect(top.value).toBe("Off market")
+    expect(top.value).toBe("Existing HMO")
     expect(top.value).not.toMatch(/POA|month/i)
     expect(top.label).not.toMatch(/per month/i)
   })
