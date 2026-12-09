@@ -93,7 +93,9 @@ export function headline(property: Property, market: MarketStatus): { value: str
       label: "Advertised rent: what the rooms let for, not a price",
     }
   }
-  return { value: "Off market", label: "No sale listing: the approach is to the owner" }
+  // Off-market rows are served only with licence evidence (isServed), so
+  // each is an existing HMO; the pill above already says "Off market".
+  return { value: "Existing HMO", label: "No sale listing: the approach is to the owner" }
 }
 
 const MARKET_PILL: Record<MarketStatus, string> = {
