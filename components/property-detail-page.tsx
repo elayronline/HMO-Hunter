@@ -35,6 +35,15 @@ import { SavePropertyButton } from "@/components/save-property-button"
 import { PropertyDetailCard } from "@/components/property-detail-card"
 import { EPCBadge } from "@/components/epc-badge"
 import type { Property } from "@/lib/types/database"
+import {
+  categorise,
+  licenceExpiry,
+  rentIsEvidence,
+  MARKET_LABELS,
+  LICENCE_LABELS,
+  type MarketStatus,
+  type LicenceState,
+} from "@/lib/properties/category"
 
 const PropertyLocationMap = dynamic(
   () => import("@/components/property-location-map").then((m) => ({ default: m.PropertyLocationMap })),
@@ -59,15 +68,48 @@ interface PropertyDetailPageClientProps {
   property: Property
 }
 
-function getPrice(property: Property) {
-  if (property.listing_type === "purchase") {
-    return property.purchase_price ? `£${property.purchase_price.toLocaleString()}` : "POA"
+/**
+ * The headline figure and the line beneath it.
+ *
+ * This used to branch on listing_type alone, so every licence-register record
+ * (stored as "rent") rendered as a rental: "RENT TO HMO", "POA", "Per month".
+ * None of that was published by anyone. A register record has no price and is
+ * not offered to let; it is an existing HMO whose owner has to be approached.
+ * The headline now follows the same market status the list card uses, so the
+ * two views of one property cannot disagree.
+ *
+ * Advertised rent is shown only where rentIsEvidence() says it is a live
+ * advertisement, and then as what the rooms achieve, never as a price.
+ */
+export function headline(property: Property, market: MarketStatus): { value: string; label: string } {
+  if (market === "for_sale" || market === "commercial_conversion") {
+    return property.purchase_price
+      ? { value: `£${property.purchase_price.toLocaleString()}`, label: "Asking price" }
+      : { value: "Price on application", label: "No asking price published" }
   }
-  return property.price_pcm ? `£${property.price_pcm.toLocaleString()}/mo` : "POA"
+  if (rentIsEvidence(property)) {
+    return {
+      value: `£${property.price_pcm!.toLocaleString()} a month`,
+      label: "Advertised rent: what the rooms let for, not a price",
+    }
+  }
+  return { value: "Off market", label: "No sale listing: the approach is to the owner" }
 }
 
-function getPriceLabel(property: Property) {
-  return property.listing_type === "purchase" ? "Asking price" : "Per month"
+const MARKET_PILL: Record<MarketStatus, string> = {
+  for_sale: "bg-blue-500 text-white",
+  commercial_conversion: "bg-indigo-500 text-white",
+  let_listed: "bg-slate-700 text-white",
+  off_market: "bg-slate-800 text-white",
+}
+
+const LICENCE_BADGE: Record<LicenceState, string> = {
+  licensed: "bg-teal-50 text-teal-700 ring-teal-200",
+  licence_ending: "bg-amber-50 text-amber-700 ring-amber-200",
+  licence_undated: "bg-teal-50 text-teal-700 ring-teal-200",
+  licence_term_ended: "bg-amber-50 text-amber-700 ring-amber-200",
+  licence_expired: "bg-amber-50 text-amber-700 ring-amber-200",
+  unlicensed: "",
 }
 
 function getDealScoreConfig(score: number) {
@@ -128,6 +170,9 @@ export function PropertyDetailPageClient({ property }: PropertyDetailPageClientP
   }, [showFullscreen, goNext, goPrev])
 
   const dealScoreConfig = property.deal_score != null ? getDealScoreConfig(property.deal_score) : null
+  const category = useMemo(() => categorise(property), [property])
+  const top = headline(property, category.market)
+  const expiry = licenceExpiry(property)
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -224,17 +269,13 @@ export function PropertyDetailPageClient({ property }: PropertyDetailPageClientP
                     <div className="flex items-end justify-between gap-4">
                       <div>
                         {/* Listing type pill */}
-                        <div className={`inline-block text-xs font-bold px-3 py-1 rounded-full mb-3 ${
-                          property.listing_type === "rent"
-                            ? "bg-purple-500 text-white"
-                            : "bg-blue-500 text-white"
-                        }`}>
-                          {property.listing_type === "rent" ? "RENT TO HMO" : "PURCHASE"}
+                        <div className={`inline-block text-xs font-bold px-3 py-1 rounded-full mb-3 ${MARKET_PILL[category.market]}`}>
+                          {MARKET_LABELS[category.market]}
                         </div>
                         <h1 className="text-white text-2xl md:text-4xl font-bold tracking-tight">
-                          {getPrice(property)}
+                          {top.value}
                         </h1>
-                        <p className="text-white/70 text-sm mt-1">{getPriceLabel(property)}</p>
+                        <p className="text-white/70 text-sm mt-1">{top.label}</p>
                       </div>
 
                       {/* Deal score - prominent */}
@@ -356,17 +397,31 @@ export function PropertyDetailPageClient({ property }: PropertyDetailPageClientP
                 <EPCBadge rating={property.epc_rating} numericRating={property.epc_rating_numeric} className="text-sm" />
               )}
               {/* Status badges */}
-              {property.licence_status === "active" && (
-                <span className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-teal-50 text-sm font-semibold text-teal-700 ring-1 ring-teal-200">
-                  <ShieldCheck className="w-4 h-4" /> Licensed HMO
+              {/*
+                * The licence badge read licence_status, the register's field,
+                * and so said "Licensed HMO" beside a term that ran out months
+                * ago. categorise() derives the state from the published expiry,
+                * as the list card does.
+                */}
+              {category.licence !== "unlicensed" && (
+                <span
+                  data-testid="licence-badge"
+                  className={`inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full text-sm font-semibold ring-1 ${LICENCE_BADGE[category.licence]}`}
+                >
+                  {category.licence === "licensed" || category.licence === "licence_undated"
+                    ? <ShieldCheck className="w-4 h-4" />
+                    : <Clock className="w-4 h-4" />}
+                  {LICENCE_LABELS[category.licence]}
+                  {expiry && category.licence !== "licence_undated" && (
+                    <span className="font-normal">
+                      · {category.licence === "licensed" || category.licence === "licence_ending" ? "ends" : "term ran out"}{" "}
+                      {new Date(expiry).toLocaleDateString("en-GB", { month: "short", year: "numeric" })}
+                    </span>
+                  )}
                 </span>
               )}
-              {property.licence_status === "expired" && (
-                <span className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-amber-50 text-sm font-semibold text-amber-700 ring-1 ring-amber-200">
-                  <Clock className="w-4 h-4" /> Expired Licence
-                </span>
-              )}
-              {property.article_4_area && (
+              {/* article_4_area is deprecated; only a status of in_force is a finding. */}
+              {property.article_4_status === "in_force" && (
                 <span className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-red-50 text-sm font-semibold text-red-600 ring-1 ring-red-200">
                   <AlertTriangle className="w-4 h-4" /> Article 4
                 </span>
@@ -413,7 +468,11 @@ export function PropertyDetailPageClient({ property }: PropertyDetailPageClientP
               <div className="bg-gradient-to-br from-teal-600 to-teal-700 rounded-2xl p-5 text-white shadow-lg">
                 <h3 className="font-semibold text-lg mb-1">Interested?</h3>
                 <p className="text-teal-100 text-sm mb-4">
-                  {property.listing_type === "purchase" ? "Book a viewing or contact the agent" : "Enquire about this property"}
+                  {category.market === "for_sale" || category.market === "commercial_conversion"
+                    ? "Book a viewing or contact the agent"
+                    : category.market === "let_listed"
+                      ? "See the owner's letting advert"
+                      : "See the record this property comes from"}
                 </p>
                 <div className="space-y-2">
                   {property.agent_phone && (

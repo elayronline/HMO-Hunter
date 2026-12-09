@@ -3,6 +3,7 @@
 import { cn } from "@/lib/utils"
 import type { Property } from "@/lib/types/database"
 import { roomRent, type RoomRent } from "@/lib/properties/room-rents"
+import { categorise, licenceExpiry, rentIsEvidence } from "@/lib/properties/category"
 
 interface HeroMetricsBarProps {
   property: Property
@@ -110,7 +111,35 @@ export function HeroMetricsBar({ property, className }: HeroMetricsBarProps) {
   // this page grade a rent against the same published band.
   const rentBand = roomRent(property.city, property.article_4_council)
 
-  const metrics = !hasAskingPrice ? [
+  /*
+   * Without an asking price, rent is shown only when it is a live letting
+   * advert (rentIsEvidence). Licence-register records also carry no price, and
+   * for them this bar printed "Let At —" and "Rent/Room —" with an "Average"
+   * dot under each dash: two rental metrics for a property nobody advertised
+   * to let, each graded on a value that does not exist. They get the facts the
+   * register does hold instead.
+   */
+  const category = categorise(property)
+  const expiry = licenceExpiry(property)
+  const offMarket = !hasAskingPrice && !rentIsEvidence(property)
+
+  const metrics: { label: string; value: string; status: MetricStatus; graded?: boolean }[] = offMarket ? [
+    {
+      label: "Rooms",
+      value: property.bedrooms ? String(property.bedrooms) : "—",
+      status: "neutral",
+    },
+    {
+      label: "Floor area",
+      value: property.gross_internal_area_sqm ? `${Math.round(property.gross_internal_area_sqm)} m²` : "—",
+      status: "neutral",
+    },
+    {
+      label: category.daysToExpiry != null && category.daysToExpiry < 0 ? "Licence term ran out" : "Licence ends",
+      value: expiry ? new Date(expiry).toLocaleDateString("en-GB", { month: "short", year: "numeric" }) : "—",
+      status: "neutral",
+    },
+  ] : !hasAskingPrice ? [
     {
       label: "Let At",
       value: property.price_pcm ? `£${property.price_pcm.toLocaleString()}` : "—",
@@ -120,6 +149,7 @@ export function HeroMetricsBar({ property, className }: HeroMetricsBarProps) {
       label: "Rent/Room",
       value: rentPerRoom ? `£${rentPerRoom.toLocaleString()}` : "—",
       status: getRentPerRoomStatus(rentPerRoom, rentBand),
+      graded: rentPerRoom != null && rentBand.basis !== "national",
     },
     {
       label: "Rooms",
@@ -136,6 +166,7 @@ export function HeroMetricsBar({ property, className }: HeroMetricsBarProps) {
       label: "Price/Room",
       value: pricePerRoom ? `£${(pricePerRoom / 1000).toFixed(0)}k` : "—",
       status: getPricePerRoomStatus(pricePerRoom),
+      graded: pricePerRoom != null,
     },
     {
       label: "Rooms",
@@ -154,12 +185,16 @@ export function HeroMetricsBar({ property, className }: HeroMetricsBarProps) {
           <p className={cn("text-lg sm:text-xl font-bold mt-0.5 sm:mt-1 truncate", statusColors[metric.status])}>
             {metric.value}
           </p>
-          <div className="flex items-center justify-center gap-1 mt-1.5">
-            <div className={cn("w-1.5 h-1.5 rounded-full", statusDots[metric.status])} />
-            <span className={cn("text-[10px] font-medium", statusColors[metric.status])}>
-              {statusLabels[metric.status]}
-            </span>
-          </div>
+          {/* A grade only where one was made. "Average" under a dash, or under a
+              room count, was a verdict on nothing. */}
+          {metric.graded && (
+            <div className="flex items-center justify-center gap-1 mt-1.5">
+              <div className={cn("w-1.5 h-1.5 rounded-full", statusDots[metric.status])} />
+              <span className={cn("text-[10px] font-medium", statusColors[metric.status])}>
+                {statusLabels[metric.status]}
+              </span>
+            </div>
+          )}
         </div>
       ))}
     </div>
